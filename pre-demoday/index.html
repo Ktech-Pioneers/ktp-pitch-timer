@@ -202,8 +202,8 @@
     display: flex; gap: 20px;
   }
   .seg { display: flex; flex-direction: column; gap: 16px; opacity: 0.4; transition: opacity 0.6s; }
-  .seg[data-key="pitch"] { flex: 7; }
-  .seg[data-key="qna"] { flex: 5; }
+  .seg[data-key="pitch"] { flex: 5; }
+  .seg[data-key="qna"] { flex: 7; }
   .seg.is-active, .seg.is-done { opacity: 1; }
   .seg__head {
     display: flex; justify-content: space-between; align-items: baseline;
@@ -311,10 +311,10 @@
 
 <script>
 (() => {
-  // ---------- 설정: 피칭 7분 → Q&A 5분 ----------
+  // ---------- 설정: 피칭 5분 → Q&A 7분 ----------
   const PHASES = [
-    { key: "pitch", label: "IR PITCH", sec: 7 * 60 },
-    { key: "qna",   label: "Q&A",      sec: 5 * 60 },
+    { key: "pitch", label: "IR PITCH", sec: 5 * 60 },
+    { key: "qna",   label: "Q&A",      sec: 7 * 60 },
   ];
   const FINAL_SEC = 60;
   const MAX_SEC = 99 * 60 + 59;
