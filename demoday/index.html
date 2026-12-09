@@ -412,7 +412,6 @@
     running = false; done = false;
     remaining = durations[phase];
     stopSound();
-    orb.collapse = 0;
     render();
     if (autostart) start();
   }
@@ -420,7 +419,6 @@
   function finish() {
     running = false; done = true; remaining = 0;
     render();
-    orb.shootNow = true;
     if (!reduced) {
       flashEl.classList.remove("on"); void flashEl.offsetWidth; flashEl.classList.add("on");
     }
@@ -516,132 +514,237 @@
     return { frame };
   }
 
-  // ---------- 배경: 키비주얼 오브 ----------
-  // RSVP 키비주얼과 같은 그림(같은 장축을 공유하는 경선 + 장축의 빛줄기).
-  // 타이머에서는 남은 시간만큼 구가 열려 있다가, 시간이 줄수록 납작해져 한 줄의 빛으로 모인다.
-  // 색: 피칭 = 보라, Q&A = 파랑, 마지막 1분 = 핑크
+  // ---------- 배경: 지구본 (RSVP 데모데이 키비주얼의 지구를 그대로 옮김) ----------
+  // 회전하는 지구(실제 대륙 점·국경선) + 세계 각지에서 서울로 오는 항로 + 궤도를 도는 위성.
+  // 대륙 데이터 assets/globe.json 은 RSVP 의 tools/globe/build.py 로 Natural Earth 에서 만든 같은 파일.
+  // 색: 피칭 = 보라, Q&A = 파랑, 마지막 1분·종료 = 핑크 (가장자리 빛과 대기만 바뀜)
   const PALETTES = {
-    pitch: { base: [86, 72, 230], near: [120, 40, 0], ring: [90, 76, 230] },
-    qna:   { base: [60, 110, 255], near: [100, 90, 0], ring: [61, 123, 255] },
-    final: { base: [230, 80, 150], near: [25, 110, 60], ring: [255, 107, 138] },
+    pitch: [110, 90, 255],
+    qna:   [61, 123, 255],
+    final: [255, 107, 150],
   };
-  function createOrb(canvas) {
+  const mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
+  function createGlobe(canvas) {
     const ctx = canvas.getContext("2d");
-    const N = 26, SHOT_MS = 950;
-    const api = { open: 1, heat: 0, qna: 0, collapse: 0, dim: 1, shootNow: false };
-    let w = 0, h = 0, shotStart = -1e9, nextShot = 4000;
-    const mix = (a, b, k) => a.map((v, i) => Math.round(v + (b[i] - v) * k));
+    const api = { dim: 1, qna: 0, heat: 0 };
+    const RAD = Math.PI / 180, TILT = -0.42;
+    const vec = (la, lo) => [Math.cos(la) * Math.sin(lo), Math.sin(la), Math.cos(la) * Math.cos(lo)];
+    const SEOUL = vec(37.57 * RAD, 126.98 * RAD);
+    const arcs = [[37.77, -122.42], [42.36, -71.06], [40.71, -74.0], [43.65, -79.38], [51.5, -0.13], [52.52, 13.4], [1.35, 103.82], [32.08, 34.78]]
+      .map(([la, lo], i) => ({ v: vec(la * RAD, lo * RAD), delay: i * 0.37, dur: 3.2 + (i % 3) * 0.5 }));
+    let LAND = [], BORDERS = [], w = 0, h = 0;
+    fetch("assets/globe.json?v=1").then((r) => r.json()).then((g) => {
+      for (let i = 0; i < g.dots.length; i += 2) {
+        LAND.push({ v: vec(g.dots[i] * RAD, g.dots[i + 1] * RAD), p: Math.random() * Math.PI * 2, s: 0.6 + Math.random() * 1.6, star: Math.random() < 0.035 });
+      }
+      BORDERS = g.lines.map((l) => { const a = []; for (let i = 0; i < l.length; i += 2) a.push(vec(l[i] * RAD, l[i + 1] * RAD)); return a; });
+    }).catch(() => {});
 
     function resize() {
       w = canvas.clientWidth; h = canvas.clientHeight;
       canvas.width = w * DPR; canvas.height = h * DPR;
       ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     }
-
-    function frame(t) {
-      ctx.clearRect(0, 0, w, h);
-      const cx = w * 0.5, cy = h * 0.53;
-      const R = Math.min(w * 0.34, h * 0.42);
-      const time = reduced ? 0 : t / 1000;
-      const cool = (k) => mix(PALETTES.pitch[k], PALETTES.qna[k], api.qna);
-      const pal = (k) => mix(cool(k), PALETTES.final[k], api.heat);
-      const base = pal("base"), near2 = pal("near"), ring = pal("ring");
-      const open = Math.max(0.04, api.open) * (1 - api.collapse);
-
+    function project(v, rot, R, k = 1) {
+      const x = v[0] * Math.cos(rot) + v[2] * Math.sin(rot);
+      const z1 = -v[0] * Math.sin(rot) + v[2] * Math.cos(rot);
+      const y = v[1] * Math.cos(TILT) - z1 * Math.sin(TILT);
+      const z = v[1] * Math.sin(TILT) + z1 * Math.cos(TILT);
+      return [x * R * k, -y * R * k, z];
+    }
+    function slerp(a, b, t) {
+      const d = Math.acos(Math.min(1, a[0] * b[0] + a[1] * b[1] + a[2] * b[2]));
+      if (d < 1e-4) return a;
+      const s1 = Math.sin((1 - t) * d) / Math.sin(d), s2 = Math.sin(t * d) / Math.sin(d);
+      return [a[0] * s1 + b[0] * s2, a[1] * s1 + b[1] * s2, a[2] * s1 + b[2] * s2];
+    }
+    function glow(x, y, r, a, rgb) {
+      const gg = ctx.createRadialGradient(x, y, 0, x, y, r);
+      gg.addColorStop(0, `rgba(255,255,255,${a})`);
+      gg.addColorStop(0.3, `rgba(${rgb},${0.6 * a})`);
+      gg.addColorStop(1, `rgba(${rgb},0)`);
+      ctx.fillStyle = gg;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.fill();
+    }
+    function ring(x, y, r, a) {
+      ctx.strokeStyle = `rgba(255,170,220,${0.8 * a})`;
+      ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.arc(x, y, r, 0, Math.PI * 2); ctx.stroke();
+    }
+    function drawOrbit(R, time, front) {
+      const Ro = R * 1.42, k = 0.24;
       ctx.save();
-      ctx.translate(cx, cy);
-      ctx.rotate(-0.52);
-      ctx.globalCompositeOperation = "lighter";
-      ctx.globalAlpha = 0.85 * api.dim;
-
-      for (let i = 0; i < N; i++) {
-        const u = (i / N + time * 0.018) % 1;
-        const ry = R * Math.pow(u, 1.4) * open;
-        const fade = Math.min(1, u / 0.08) * (1 - Math.max(0, (u - 0.88) / 0.12));
-        const n = (1 - u) * (1 - u);
-        ctx.beginPath();
-        ctx.ellipse(0, 0, R, Math.max(ry, 0.3), 0, 0, Math.PI * 2);
-        ctx.strokeStyle = `rgba(${base[0] + near2[0] * n}, ${base[1] + near2[1] * n}, ${base[2] + near2[2] * n}, ${(0.18 + 0.32 * (1 - u)) * fade})`;
-        ctx.lineWidth = 1;
-        ctx.stroke();
-      }
+      ctx.rotate(-0.32);
+      ctx.lineWidth = 1;
+      ctx.setLineDash([2, 5]);
+      ctx.strokeStyle = `rgba(130,140,255,${front ? 0.45 : 0.18})`;
       ctx.beginPath();
-      ctx.ellipse(0, 0, R, Math.max(R * open, 0.3), 0, 0, Math.PI * 2);
-      ctx.strokeStyle = `rgba(${ring[0]}, ${ring[1]}, ${ring[2]}, 0.5)`;
-      ctx.lineWidth = 1.2;
+      ctx.ellipse(0, 0, Ro, Ro * k, 0, front ? 0 : Math.PI, front ? Math.PI : Math.PI * 2);
       ctx.stroke();
-
-      // 바깥 원을 따라 도는 반짝임
-      for (const k of [0, 1]) {
-        const a = time * 0.35 + k * Math.PI * 0.95 + 0.6;
-        const span = 0.32;
-        const g = ctx.createLinearGradient(
-          Math.cos(a - span) * R, Math.sin(a - span) * R * open,
-          Math.cos(a + span) * R, Math.sin(a + span) * R * open);
-        g.addColorStop(0, "rgba(255,120,190,0)");
-        g.addColorStop(0.5, "rgba(255,240,250,0.9)");
-        g.addColorStop(1, "rgba(255,120,190,0)");
-        ctx.beginPath();
-        ctx.ellipse(0, 0, R, Math.max(R * open, 0.3), 0, a - span, a + span);
-        ctx.strokeStyle = g;
-        ctx.lineWidth = 2;
-        ctx.stroke();
-      }
-
-      // 장축의 빛줄기 + 가끔 스쳐 가는 별똥별 (종료 순간엔 반드시 한 번)
-      if (api.shootNow) { api.shootNow = false; shotStart = t; nextShot = t + 6000; }
-      else if (!reduced && t > nextShot) { shotStart = t; nextShot = t + 7000 + Math.random() * 5000; }
-      const sp = (t - shotStart) / SHOT_MS;
-      const env = sp >= 0 && sp <= 1 ? Math.pow(Math.sin(Math.PI * Math.min(1, sp * 1.35)), 2) * (1 - sp * 0.4) : 0;
-      const s = (0.42 + 0.58 * env + 0.3 * api.collapse) * (0.1 + 0.9 * api.dim);
-      const g = ctx.createLinearGradient(-R, 0, R, 0);
-      g.addColorStop(0, "rgba(120,80,255,0)");
-      g.addColorStop(0.3, `rgba(170,90,255,${0.5 * s})`);
-      g.addColorStop(0.55, `rgba(255,170,220,${0.95 * s})`);
-      g.addColorStop(0.68, `rgba(255,255,255,${Math.min(1, s)})`);
-      g.addColorStop(0.85, `rgba(140,110,255,${0.6 * s})`);
-      g.addColorStop(1, "rgba(90,70,255,0)");
-      ctx.fillStyle = g;
-      ctx.shadowColor = "rgba(200,110,255,0.9)";
-      for (const [th, blur] of [[R * 0.03, 40], [R * 0.011, 18], [R * 0.0035, 6]]) {
-        ctx.shadowBlur = blur;
-        ctx.beginPath();
-        ctx.ellipse(R * 0.1, 0, R * 0.86, th, 0, 0, Math.PI * 2);
-        ctx.fill();
-      }
-      if (env > 0 && !reduced) {
-        const head = -R * 0.85 + R * 1.75 * (1 - Math.pow(1 - Math.min(1, sp), 2.2));
-        const tail = R * 0.95;
-        const tg = ctx.createLinearGradient(head - tail, 0, head, 0);
-        tg.addColorStop(0, "rgba(140,90,255,0)");
-        tg.addColorStop(0.6, `rgba(255,150,215,${0.55 * env})`);
-        tg.addColorStop(1, `rgba(255,255,255,${env})`);
-        ctx.fillStyle = tg;
-        ctx.shadowColor = "rgba(255,190,240,1)";
-        ctx.shadowBlur = 30;
-        ctx.beginPath();
-        ctx.ellipse(head - tail / 2, 0, tail / 2, R * 0.016, 0, 0, Math.PI * 2);
-        ctx.fill();
-        const hg = ctx.createRadialGradient(head, 0, 0, head, 0, R * 0.09);
-        hg.addColorStop(0, `rgba(255,255,255,${env})`);
-        hg.addColorStop(0.35, `rgba(255,200,240,${0.6 * env})`);
-        hg.addColorStop(1, "rgba(160,100,255,0)");
-        ctx.fillStyle = hg;
-        ctx.shadowBlur = 40;
-        ctx.beginPath();
-        ctx.arc(head, 0, R * 0.09, 0, Math.PI * 2);
-        ctx.fill();
+      ctx.setLineDash([]);
+      const a = time * 0.42;
+      if ((Math.sin(a) > 0) === front) {
+        for (let i = 1; i <= 14; i++) {
+          const b = a - i * 0.03;
+          if ((Math.sin(b) > 0) !== front) break;
+          ctx.fillStyle = `rgba(180,190,255,${(1 - i / 14) * 0.5})`;
+          ctx.fillRect(Math.cos(b) * Ro - 1, Math.sin(b) * Ro * k - 1, 2, 2);
+        }
+        glow(Math.cos(a) * Ro, Math.sin(a) * Ro * k, R * (front ? 0.06 : 0.035), front ? 1 : 0.5, "160,180,255");
       }
       ctx.restore();
     }
 
+    function frame(t) {
+      ctx.clearRect(0, 0, w, h);
+      const time = reduced ? 0 : t / 1000;
+      const cx = w * 0.5, cy = h * 0.55;
+      const R = Math.min(w * 0.2, h * 0.33);
+      const rot = -2.1 + time * 0.078; // 약 80초에 한 바퀴, 서울이 앞쪽을 지나도록
+      const tint = mix(mix(PALETTES.pitch, PALETTES.qna, api.qna), PALETTES.final, api.heat);
+
+      ctx.save();
+      ctx.translate(cx, cy);
+      ctx.globalAlpha = api.dim;
+
+      // 대기 빛
+      const atm = ctx.createRadialGradient(0, 0, R * 0.7, 0, 0, R * 1.5);
+      atm.addColorStop(0, `rgba(${tint},0)`);
+      atm.addColorStop(0.45, `rgba(${tint},0.16)`);
+      atm.addColorStop(1, `rgba(${tint},0)`);
+      ctx.fillStyle = atm;
+      ctx.fillRect(-R * 1.6, -R * 1.6, R * 3.2, R * 3.2);
+      // 몸체
+      const body = ctx.createRadialGradient(-R * 0.35, -R * 0.4, R * 0.1, 0, 0, R);
+      body.addColorStop(0, "rgba(34,30,96,0.95)");
+      body.addColorStop(0.7, "rgba(10,10,36,0.97)");
+      body.addColorStop(1, "rgba(4,4,16,1)");
+      ctx.fillStyle = body;
+      ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.fill();
+
+      ctx.globalCompositeOperation = "lighter";
+      drawOrbit(R, time, false);
+
+      // 경위선
+      ctx.lineWidth = 0.8;
+      const line = (pts) => {
+        for (let i = 1; i < pts.length; i++) {
+          const [x0, y0, z0] = pts[i - 1], [x1, y1, z1] = pts[i];
+          const z = (z0 + z1) / 2;
+          if (z < -0.05) continue;
+          ctx.strokeStyle = `rgba(110,120,255,${0.03 + 0.1 * Math.max(0, z)})`;
+          ctx.beginPath(); ctx.moveTo(x0, y0); ctx.lineTo(x1, y1); ctx.stroke();
+        }
+      };
+      for (let lat = -60; lat <= 60; lat += 30) {
+        const pts = [];
+        for (let lo = -180; lo <= 180; lo += 6) pts.push(project(vec(lat * RAD, lo * RAD), rot, R));
+        line(pts);
+      }
+      for (let lo = 0; lo < 360; lo += 30) {
+        const pts = [];
+        for (let la = -90; la <= 90; la += 6) pts.push(project(vec(la * RAD, lo * RAD), rot, R));
+        line(pts);
+      }
+      // 국경·해안선
+      ctx.lineWidth = 0.7;
+      for (const l of BORDERS) {
+        let prev = null;
+        for (const v of l) {
+          const p = project(v, rot, R);
+          if (prev && prev[2] > 0 && p[2] > 0) {
+            ctx.strokeStyle = `rgba(150,165,255,${0.08 + 0.32 * p[2]})`;
+            ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(p[0], p[1]); ctx.stroke();
+          }
+          prev = p;
+        }
+      }
+      // 대륙 점 — 반짝반짝
+      for (const d of LAND) {
+        const [x, y, z] = project(d.v, rot, R);
+        if (z <= 0.02) continue;
+        const tw = 0.5 + 0.5 * Math.sin(time * d.s + d.p);
+        const edge = Math.min(1, z * 1.6);
+        if (d.star && tw > 0.7) {
+          const k = (tw - 0.7) / 0.3;
+          const L = (2 + 5 * k) * (0.6 + 0.4 * z);
+          ctx.strokeStyle = `rgba(255,255,255,${0.8 * k * edge})`;
+          ctx.lineWidth = 0.7;
+          ctx.beginPath();
+          ctx.moveTo(x - L, y); ctx.lineTo(x + L, y);
+          ctx.moveTo(x, y - L); ctx.lineTo(x, y + L);
+          ctx.stroke();
+        }
+        const a = (0.25 + 0.75 * tw) * edge;
+        ctx.fillStyle = d.star ? `rgba(255,235,250,${a})` : `rgba(${185 + 70 * tw},${195 + 55 * tw},255,${a * 0.85})`;
+        const sz = (d.star ? 1.8 : 1.15) * (0.7 + 0.5 * z);
+        ctx.fillRect(x - sz / 2, y - sz / 2, sz, sz);
+      }
+      // 가장자리 빛
+      const rim = ctx.createLinearGradient(-R, -R, R, R);
+      rim.addColorStop(0, "rgba(160,170,255,0.55)");
+      rim.addColorStop(0.5, `rgba(${tint},0.2)`);
+      rim.addColorStop(1, "rgba(255,120,190,0.45)");
+      ctx.strokeStyle = rim;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.arc(0, 0, R, 0, Math.PI * 2); ctx.stroke();
+
+      // 서울로 오는 항로
+      const vis = (p) => p[2] > 0 || Math.hypot(p[0], p[1]) > R * 1.01;
+      for (const arc of arcs) {
+        const fv = arc.v;
+        const dist = Math.acos(fv[0] * SEOUL[0] + fv[1] * SEOUL[1] + fv[2] * SEOUL[2]);
+        const lift = 0.05 + dist * 0.06, N = 48; // RSVP 보다 낮게: 위쪽 로고를 건드리지 않게
+        const pts = [];
+        for (let i = 0; i <= N; i++) {
+          const u = i / N;
+          pts.push(project(slerp(fv, SEOUL, u), rot, R, 1 + lift * Math.sin(Math.PI * u)));
+        }
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = "rgba(120,130,255,0.16)";
+        for (let i = 1; i <= N; i++) {
+          if (!vis(pts[i]) || !vis(pts[i - 1])) continue;
+          ctx.beginPath(); ctx.moveTo(pts[i - 1][0], pts[i - 1][1]); ctx.lineTo(pts[i][0], pts[i][1]); ctx.stroke();
+        }
+        const cyc = (time + arc.delay * arc.dur) % (arc.dur + 1.4);
+        const head = Math.min(1, cyc / arc.dur);
+        if (cyc < arc.dur + 0.6) {
+          const hi = Math.round(head * N), ti = Math.max(0, Math.round((head - 0.32) * N));
+          const fadeOut = cyc > arc.dur ? 1 - (cyc - arc.dur) / 0.6 : 1;
+          for (let i = ti + 1; i <= hi; i++) {
+            if (!vis(pts[i]) || !vis(pts[i - 1])) continue;
+            const k = (i - ti) / Math.max(1, hi - ti);
+            ctx.strokeStyle = `rgba(${170 + 85 * k},${120 + 100 * k},${255 - 20 * k},${k * 0.95 * fadeOut})`;
+            ctx.lineWidth = 0.8 + 1.4 * k;
+            ctx.beginPath(); ctx.moveTo(pts[i - 1][0], pts[i - 1][1]); ctx.lineTo(pts[i][0], pts[i][1]); ctx.stroke();
+          }
+          const hp = pts[hi];
+          if (head < 1 && vis(hp)) glow(hp[0], hp[1], R * 0.035, fadeOut, "255,200,240");
+          if (head >= 1 && fadeOut > 0 && pts[N][2] > 0) ring(pts[N][0], pts[N][1], R * (0.02 + 0.09 * (1 - fadeOut)), fadeOut);
+        }
+        const fp = pts[0];
+        if (fp[2] > 0) {
+          ctx.fillStyle = `rgba(170,190,255,${0.7 * fp[2]})`;
+          ctx.beginPath(); ctx.arc(fp[0], fp[1], 1.6, 0, Math.PI * 2); ctx.fill();
+        }
+      }
+      // 서울 신호
+      const sp = project(SEOUL, rot, R);
+      if (sp[2] > 0) {
+        const pulse = (time * 0.7) % 1;
+        ring(sp[0], sp[1], R * (0.03 + 0.12 * pulse), (1 - pulse) * sp[2]);
+        glow(sp[0], sp[1], R * 0.05, 0.6 + 0.4 * sp[2], "255,170,220");
+      }
+      drawOrbit(R, time, true);
+      ctx.restore();
+    }
     resize();
     addEventListener("resize", resize);
     return Object.assign(api, { frame });
   }
 
   const stars = createStars($("stars"));
-  const orb = createOrb($("orb"));
+  const orb = createGlobe($("orb"));
 
   // ---------- 메인 루프 (타이머 + 배경) ----------
   const ease = (cur, to, k) => cur + (to - cur) * k;
@@ -652,15 +755,12 @@
       else render();
     }
     // 오브 상태는 목표값으로 부드럽게 따라감
-    const frac = remaining / durations[phase];
     const k = reduced ? 1 : 0.06;
-    orb.open = ease(orb.open, done ? 0 : 0.18 + 0.82 * frac, k);
     orb.heat = ease(orb.heat, body.dataset.state === "final" || done ? 1 : 0, k);
     orb.qna = ease(orb.qna, PHASES[phase].key === "qna" ? 1 : 0, k);
-    orb.collapse = ease(orb.collapse, done ? 1 : 0, k);
-    // 진행 중(일시정지 포함)엔 숫자가 잘 보이게 오브를 절반 밝기로, 대기·TIME'S UP 화면에선 원래 밝기
+    // 진행 중엔 숫자가 잘 보이게 지구를 낮은 밝기로, 대기·TIME'S UP 화면에선 조금 더 밝게
     const st = body.dataset.state;
-    orb.dim = ease(orb.dim, st === "running" || st === "final" ? 0.45 : 1, reduced ? 1 : 0.04);
+    orb.dim = ease(orb.dim, st === "running" || st === "final" ? 0.42 : 0.8, reduced ? 1 : 0.04);
     stars.frame(reduced ? 0 : t);
     orb.frame(t);
     requestAnimationFrame(loop);
