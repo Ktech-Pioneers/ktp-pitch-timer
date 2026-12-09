@@ -10,6 +10,8 @@ K-TECH PIONEERS 행사에서 발표 시간을 화면에 띄우는 타이머입�
 | `pre-demoday/` | PRE-DEMO DAY | 피칭 5분, Q&A 7분 | https://ktp-predemo-timer.vercel.app |
 | `demoday/` | DEMO DAY | 피칭 7분, Q&A 8분 | https://ktp-demoday-timer.vercel.app |
 
+DEMO DAY 타이머는 남은 시간이 줄수록 뒤의 지구본이 흐려지고 숫자가 또렷해집니다. 지구본 밝기가 그대로인 이전 버전은 `demoday/v1.html`(https://ktp-demoday-timer.vercel.app/v1.html)에 남겨 두었습니다.
+
 ## 쓰는 법
 
 주소를 열고 `F`로 전체화면을 켠 뒤 `Space`로 시작합니다. 마우스를 움직이면 화면 아래에 단축키 안내가 3초 동안 나옵니다.

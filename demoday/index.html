@@ -44,6 +44,8 @@
   body.idle-cursor { cursor: none; }
 
   canvas { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  /* 남은 시간이 줄수록 지구가 흐려진다 (--orb-blur는 메인 루프에서 넣음) */
+  #orb { filter: blur(var(--orb-blur, 0px)); }
 
   /* 키비주얼의 지평선(아래쪽 빛나는 호) */
   .horizon {
@@ -131,8 +133,9 @@
     background: radial-gradient(closest-side, rgba(0, 0, 0, 0.72), rgba(0, 0, 0, 0.45) 60%, transparent);
     opacity: 0; transition: opacity 1.2s var(--ease);
   }
+  /* 진행 중엔 남은 시간이 줄수록 바탕이 짙어져 숫자가 또렷해진다 (--focus 0→1, 메인 루프에서 넣음) */
   body[data-state="running"] .time::before,
-  body[data-state="final"] .time::before { opacity: 1; }
+  body[data-state="final"] .time::before { opacity: calc(0.45 + 0.55 * var(--focus, 0)); transition: none; }
   .time span { display: inline-block; width: 0.84em; text-align: center; }
   .time span.colon { width: 0.42em; translate: 0 -0.06em; }
   body[data-phase="qna"] .time { text-shadow: 0 0 60px rgba(70, 120, 255, 0.45); }
@@ -748,6 +751,7 @@
 
   // ---------- 메인 루프 (타이머 + 배경) ----------
   const ease = (cur, to, k) => cur + (to - cur) * k;
+  let focus = 0, lastFocus = -1;
   function loop(t) {
     if (running) {
       remaining = endAt - performance.now();
@@ -758,9 +762,17 @@
     const k = reduced ? 1 : 0.06;
     orb.heat = ease(orb.heat, body.dataset.state === "final" || done ? 1 : 0, k);
     orb.qna = ease(orb.qna, PHASES[phase].key === "qna" ? 1 : 0, k);
-    // 진행 중엔 숫자가 잘 보이게 지구를 낮은 밝기로, 대기·TIME'S UP 화면에선 조금 더 밝게
+    // 시작 전엔 지구를 밝게 보여주고, 진행 중엔 남은 시간이 줄수록 지구는 흐려지고 숫자는 또렷해진다
     const st = body.dataset.state;
-    orb.dim = ease(orb.dim, st === "running" || st === "final" ? 0.42 : 0.8, reduced ? 1 : 0.04);
+    const live = st === "running" || st === "final";
+    const focusTo = live ? 1 - Math.max(0, remaining) / durations[phase] : 0;
+    focus = ease(focus, focusTo, reduced ? 1 : 0.04);
+    orb.dim = ease(orb.dim, live ? 0.85 - 0.65 * focusTo : st === "ready" ? 1 : 0.8, reduced ? 1 : 0.04);
+    if (Math.abs(focus - lastFocus) > 0.002) {
+      lastFocus = focus;
+      body.style.setProperty("--focus", focus.toFixed(3));
+      body.style.setProperty("--orb-blur", (focus * 6).toFixed(2) + "px");
+    }
     stars.frame(reduced ? 0 : t);
     orb.frame(t);
     requestAnimationFrame(loop);
